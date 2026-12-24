@@ -4732,6 +4732,14 @@ $('#portada').addEventListener('click', async (ev) => {
     });
   }
 
+  // las páginas aparte que tenga el medio, si tiene
+  const apartados = DIBUJANTE.APARTADOS || [];
+  $('#apartados').hidden = !apartados.length;
+  $('#apartados').innerHTML = apartados.map((a) =>
+    `<a href="${esc(a.ir)}">${esc(a.nombre)} <small>${esc(a.nota || '')}</small></a>`).join('');
+  $('#ir_equipo').insertAdjacentHTML('afterend',
+    apartados.map((a) => `<a href="${esc(a.ir)}">${esc(a.nombre)}</a>`).join(''));
+
   await esperarTipografias();
   pintarDisenos();
   pintarPaleta();

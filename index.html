@@ -467,6 +467,13 @@
   }
   .tarjeta-chica:hover{ background:var(--boton-claro) }
 
+  .portada__apartados{ display:flex; flex-wrap:wrap; justify-content:center; gap:10px }
+  .portada__apartados a{
+    color:var(--texto); background:var(--boton); text-decoration:none; font-size:14px; font-weight:600;
+    border-radius:99px; padding:12px 20px;
+  }
+  .portada__apartados a:hover{ background:var(--boton-claro) }
+  .portada__apartados small{ color:var(--suave); font-weight:400; margin-left:6px }
   .portada__seguir{ background:none; border:0; color:var(--suave); font-size:13px; text-decoration:underline; max-width:min(90vw, 640px) }
   .portada__seguir:hover{ background:none; color:var(--texto) }
   .portada__seguir[hidden]{ display:none }
@@ -815,6 +822,7 @@
       <em>Foto y voz, con barras que se mueven al hablar</em>
     </button>
   </div>
+  <nav class="portada__apartados" id="apartados" hidden></nav>
   <button class="portada__seguir" id="seguir"></button>
 </div>
 

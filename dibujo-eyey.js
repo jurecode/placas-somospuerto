@@ -20,6 +20,10 @@ import {
    nuevo no aparecería jamás. */
 export const FORMATOS = ['urgente', 'noticia', 'reel', 'voz'];
 
+/* Páginas aparte del editor que tiene este medio: se ofrecen en la portada
+   y en el menú de la cuenta. */
+export const APARTADOS = [{ nombre: 'Seguridad Pública', nota: 'solo descargar', ir: 'seguridad.php' }];
+
 /* La letra del titular y de la etiqueta es Anton, que es Impact libre: mismas
    proporciones condensadas y disponible en cualquier teléfono. El pie usa
    Poppins en itálica, como el arte original. */
