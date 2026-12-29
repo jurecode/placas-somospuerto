@@ -542,6 +542,60 @@
   .publicar svg{ width:19px; height:19px; flex:none }
   .pie-previa{ font-size:12px; color:var(--suave); margin-top:-6px }
   /* ---------- el recortador ---------- */
+  /* el tamaño del titular */
+  .tamano{ display:grid; grid-template-columns:auto minmax(0, 1fr) auto auto; gap:8px; align-items:center; margin-bottom:12px }
+  .tamano input{ width:100%; accent-color:var(--acento) }
+  .tamano button{ min-width:44px; min-height:40px; padding:0 10px; font-size:13px }
+  .tamano .tamano__mas{ font-size:17px }
+  #tamano_cuanto{ min-width:62px; font-variant-numeric:tabular-nums }
+  /* escribir con IA */
+  .ia-fila{ display:flex; flex-wrap:wrap; gap:8px; margin-bottom:12px }
+  .ia-boton{ background:var(--acento); color:#0E0E10; font-weight:650 }
+  .ia-boton:hover{ background:#e6e6e8 }
+  .ia-deshacer button{ background:none; border:0; padding:0 4px; color:var(--texto); text-decoration:underline; min-height:0 }
+  .cuenta-texto.pasada{ color:var(--mal) }
+  .ventana{ width:min(620px, calc(100vw - 16px)) }
+  .ventana__caja{ display:grid; gap:14px; padding:20px }
+  .ventana .campo{ margin:0 }
+  .ventana__pie{
+    display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px; position:sticky; bottom:0;
+    background:var(--panel); padding:12px 20px 20px; margin:0 -20px -20px;
+  }
+  .ventana__pie button{ min-height:44px; padding:0 18px; border-radius:12px }
+  .ventana__pie button:first-child{ margin-right:auto }
+  @media (max-width:600px){
+    #ia .ventana__pie{ display:grid; grid-template-columns:1fr 1fr }
+    #ia .ventana__pie button{ margin:0; padding:0 10px }
+    #ia .ventana__pie [data-ia-usar="todo"]{ grid-column:1 / -1 }
+    #ia .ventana__pie [hidden]{ display:none }
+  }
+  #ia_datos{ min-height:120px }
+  #ia_resultado{ display:grid; gap:14px }
+  #ia_resultado[hidden]{ display:none }
+  .ia-bloque{ border:0; padding:0; margin:0; display:grid; gap:8px; min-width:0; background:none }
+  .ia-bloque legend, .ia-bloque > label{ position:static; padding:0; font-size:13px; color:var(--suave); letter-spacing:0; text-transform:none }
+  #ia_titulares{ display:grid; gap:8px }
+  #ia_titulares label{
+    display:grid; grid-template-columns:auto 1fr; gap:10px; align-items:start; cursor:pointer;
+    background:var(--hueco); border:1px solid var(--linea); border-radius:12px; padding:12px; font-size:15px; line-height:1.35; color:var(--texto);
+  }
+  #ia_titulares label:has(:checked){ border-color:var(--acento) }
+  #ia_titulares input{ width:auto; margin-top:3px; accent-color:var(--acento) }
+  #ia_titulares mark{ background:var(--boton-claro); color:var(--texto); border-radius:4px; padding:1px 4px }
+  #ia_descripcion{ min-height:190px }
+  .ia-revisar{ background:var(--hueco); border:1px solid var(--aviso); border-radius:12px; padding:12px 14px; font-size:13.5px; line-height:1.5 }
+  .ia-revisar ul{ margin:6px 0 0; padding-left:18px }
+  /* confirmar y ver cómo salió */
+  .salida__redes{ list-style:none; margin:0; padding:0; display:grid; gap:8px }
+  .salida__redes li{ background:var(--hueco); border-radius:12px; padding:12px 14px; display:grid; grid-template-columns:1fr auto; gap:2px 12px; align-items:center }
+  .salida__redes b{ font-size:14px }
+  .salida__redes span{ grid-column:1; color:var(--suave); font-size:13px; line-height:1.45; overflow-wrap:anywhere; user-select:text }
+  .salida__redes .mal span{ color:var(--mal) }
+  .salida__redes a, .salida__redes i{ grid-column:2; grid-row:1 / span 2; font-style:normal; font-size:13px; color:var(--texto) }
+  .salida__texto{ font-size:14px; line-height:1.5; white-space:pre-line; max-height:26svh; overflow:auto; overflow-wrap:anywhere }
+  .salida__texto:empty{ display:none }
+  .salida__texto em{ font-style:normal; color:var(--suave) }
+
   .recorte{
     border:1px solid var(--linea); border-radius:var(--radio); padding:0; color:var(--texto);
     background:var(--panel); margin:auto; max-width:calc(100vw - 16px); max-height:calc(100svh - 16px); overflow:auto;
@@ -860,6 +914,14 @@
       <label for="titulo" id="lab_titulo">Un salto de línea = una línea en la placa</label>
       <textarea id="titulo" data-campo="titulo" spellcheck="false"></textarea>
     </div>
+    <div class="tamano" role="group" aria-label="Tamaño del titular">
+      <button type="button" data-tamano="-1" aria-label="Achicar el titular">A−</button>
+      <input type="range" id="titulo_escala" data-campo="titulo_escala" min="0.6" max="1.5" step="0.05" value="1" aria-label="Tamaño del titular">
+      <button type="button" data-tamano="1" class="tamano__mas" aria-label="Agrandar el titular">A+</button>
+      <button type="button" data-tamano="0" id="tamano_cuanto" title="Volver al tamaño del diseño">100 %</button>
+    </div>
+    <button type="button" class="ia-boton" data-ia-abrir>Escribir con IA</button>
+    <p class="nota ia-deshacer" hidden>Se puso el texto de la IA. <button type="button" data-ia-deshacer>Deshacer</button></p>
     <div class="campo" data-solo="urgente">
       <label for="noticia">La noticia, abajo (opcional)</label>
       <textarea id="noticia" data-campo="noticia" style="min-height:90px"
@@ -869,7 +931,7 @@
       Para resaltar algo, ponelo entre asteriscos: <code>*así*</code>. Queda
       con un recuadro del color opuesto de la paleta.
     </p>
-    <p class="nota" data-solo="noticia">El tamaño de letra es el del diseño. Si el titular es muy largo, se achica solo para que entre.</p>
+    <p class="nota" data-solo="noticia">Al 100 % la letra es la del diseño. Si el titular no entra, se achica solo.</p>
   </fieldset>
   <fieldset data-seccion="fotos" data-solo="noticia" data-sin-reel>
     <legend>Diseño de la foto</legend>
@@ -932,8 +994,16 @@
     <div class="campo">
       <label for="descripcion">Descripción <b style="color:var(--aviso)">·  obligatoria</b></label>
       <textarea id="descripcion" data-campo="descripcion" style="min-height:90px"
-                placeholder="El texto que va debajo de la publicación"></textarea>
+                placeholder="Empezá por la noticia en una frase: es lo que se ve sin tocar «más». Después, dónde, cuándo y quién lo dice."></textarea>
+      <p class="nota cuenta-texto" id="cuenta_texto"></p>
     </div>
+    <div class="ia-fila">
+      <button type="button" class="ia-boton" data-ia-abrir>Escribir con IA</button>
+      <button type="button" data-ia-ajustar="corregir">Corregir</button>
+      <button type="button" data-ia-ajustar="acortar">Acortar</button>
+      <button type="button" data-ia-ajustar="claro">Más claro</button>
+    </div>
+    <p class="nota ia-deshacer" hidden>Se puso el texto de la IA. <button type="button" data-ia-deshacer>Deshacer</button></p>
     <div class="campo">
       <label for="hashtags">Hashtags</label>
       <input type="text" id="hashtags" data-campo="hashtags" placeholder="#valparaiso #farandula">
@@ -1134,6 +1204,51 @@
       <button type="button" id="recorte_cancelar">Cancelar</button>
       <button type="button" class="recorte__listo" id="recorte_listo">Listo</button>
     </footer>
+  </div>
+</dialog>
+
+<!-- Escribir con IA: se cuenta la noticia una vez y salen los titulares, la
+     descripción y los hashtags, listos para elegir. -->
+<dialog class="recorte ventana" id="ia" aria-labelledby="ia_titulo">
+  <div class="ventana__caja">
+    <h2 id="ia_titulo">Escribir con IA</h2>
+    <div class="campo">
+      <label for="ia_datos">Contá la noticia: pegá el comunicado, tus apuntes o los datos sueltos</label>
+      <textarea id="ia_datos" maxlength="12000" placeholder="Qué pasó, dónde, cuándo, quién lo dice…"></textarea>
+    </div>
+    <p class="nota" id="ia_estado" role="status"></p>
+    <div id="ia_resultado" hidden>
+      <div class="ia-revisar" id="ia_revisar" hidden><b>Antes de publicar, revisá:</b><ul></ul></div>
+      <fieldset class="ia-bloque">
+        <legend id="ia_leg_titulares">Titular</legend>
+        <div id="ia_titulares"></div>
+      </fieldset>
+      <div class="ia-bloque">
+        <label for="ia_descripcion">Descripción</label>
+        <textarea id="ia_descripcion"></textarea>
+      </div>
+      <div class="ia-bloque">
+        <label for="ia_hashtags">Hashtags</label>
+        <input type="text" id="ia_hashtags">
+      </div>
+    </div>
+    <footer class="ventana__pie">
+      <button type="button" id="ia_cerrar">Cerrar</button>
+      <button type="button" id="ia_escribir">Escribir</button>
+      <button type="button" data-ia-usar="titular" hidden>Solo el titular</button>
+      <button type="button" data-ia-usar="texto" hidden>Solo el texto</button>
+      <button type="button" data-ia-usar="todo" class="recorte__listo" hidden>Usar todo</button>
+    </footer>
+  </div>
+</dialog>
+
+<!-- Lo último que se ve antes de publicar, y cómo salió en cada red. -->
+<dialog class="recorte ventana" id="salida" aria-labelledby="salida_titulo">
+  <div class="ventana__caja">
+    <h2 id="salida_titulo"></h2>
+    <ul class="salida__redes" id="salida_redes"></ul>
+    <div class="salida__texto" id="salida_texto"></div>
+    <footer class="ventana__pie" id="salida_pie"></footer>
   </div>
 </dialog>
 

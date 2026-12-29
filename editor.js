@@ -625,6 +625,14 @@ function loQueFalta(){
   if(!String(placa.titulo || '').trim()){
     falta.push({ seccion: 'titular', que: 'Falta el titular.' });
   }
+  // los topes de Instagram: pasarlos hace fallar la publicación entera
+  const largo = armarCaption().length;
+  if(largo > CAPTION_MAX){
+    falta.push({ seccion: 'texto', que: `El texto pasa el tope de Instagram por ${largo - CAPTION_MAX} letras.` });
+  }
+  if((armarCaption().match(/#[\p{L}\p{N}_]+/gu) || []).length > HASHTAGS_MAX){
+    falta.push({ seccion: 'texto', que: `Instagram acepta hasta ${HASHTAGS_MAX} hashtags.` });
+  }
   return falta;
 }
 
@@ -1357,6 +1365,15 @@ async function exportarCarrusel(){
   return archivos.length;
 }
 
+const CAPTION_MAX = 2200, HASHTAGS_MAX = 30;
+const SE_VE = 125;   // letras que muestra Instagram antes de «más»
+
+function pintarLargoDelTexto(){
+  const n = armarCaption().length;
+  $('#cuenta_texto').textContent = n ? `${n} de ${CAPTION_MAX} letras, con los hashtags` : '';
+  $('#cuenta_texto').classList.toggle('pasada', n > CAPTION_MAX);
+}
+
 function armarCaption(){
   const partes = [String(placa.descripcion || '').trim()];
   const tags = String(placa.hashtags || '').trim();
@@ -1784,7 +1801,29 @@ async function pintarLaminas(){
   });
 }
 
+/* El tamaño del titular. La palabra de la urgente ya sale lo más grande que
+   entra: ahí solo se puede achicar. */
+function pintarTamano(){
+  const barra = $('#titulo_escala');
+  barra.max = placa.formato === 'urgente' ? 1 : 1.5;
+  const v = Number(placa.titulo_escala) || 1;
+  barra.value = v;
+  $('#tamano_cuanto').textContent = Math.round(v * 100) + ' %';
+  $('[data-tamano="-1"]').disabled = v <= Number(barra.min);
+  $('[data-tamano="1"]').disabled = v >= Number(barra.max);
+}
+
+document.addEventListener('click', (ev) => {
+  const b = ev.target.closest('[data-tamano]');
+  if(!b || !placa) return;
+  const barra = $('#titulo_escala'), paso = Number(b.dataset.tamano);
+  const v = paso ? (Number(placa.titulo_escala) || 1) + paso * 0.1 : 1;
+  cambio('titulo_escala', Math.round(Math.min(barra.max, Math.max(barra.min, v)) * 100) / 100);
+});
+
 function marcarSeleccion(){
+  pintarTamano();
+  pintarLargoDelTexto();
   document.querySelectorAll('[data-diseno]').forEach((b) =>
     b.classList.toggle('activo', b.dataset.diseno === placa.diseno));
   document.querySelectorAll('[data-ajuste]').forEach((b) => {
@@ -1804,6 +1843,7 @@ async function volcarControles(){
     const v = placa[el.dataset.campo];
     if(v !== undefined && el.tagName !== 'DIV') el.value = v;
   });
+  marcarSeleccion();
   await pintarFotos();
   await pintarLaminas();
 }
@@ -1850,6 +1890,7 @@ async function cargar(id){
     ? 'La palabra grande: se estira sola hasta llenar el ancho'
     : 'Un salto de línea = una línea en la placa';
   await volcarControles();
+  pintarDeshacer();
   irA(localStorage.getItem('seccion') || 'titular');
   pintarBarra();
   await pintarSelector();
@@ -2096,17 +2137,92 @@ $('#publicar').addEventListener('click', async (ev) => {
   const redes = redesElegidas();
   if(!redes.length) return estado('Elegí al menos una red, arriba de Publicar.', true);
   const laminas = (placa.laminas || []).length + 1;
+  const piezas = laminas + (llevaCierre() && laminas < 10 ? 1 : 0);   // con el cierre
   // el reel y la placa con voz son un video solo, no un carrusel
   const queSale = noticiaConVideo() ? 'un post con el video' + (laminas > 1 ? `, ${laminas - 1} foto${laminas > 2 ? 's' : ''} más` : '') + ' y el cierre'
     : comoPost() ? 'un post con el video y el cierre'
     : ['reel', 'voz'].includes(placa.formato) ? 'un video'
-    : `un carrusel de ${laminas} imagen${laminas > 1 ? 'es' : ''}`;
-  /* TikTok no publica directo: le llega como borrador a la app de TikTok,
-     y desde ahí se termina (el texto, la música, quién lo ve). */
-  const enTiktok = redes.includes('tiktok')
-    ? '\n\nEn TikTok queda en borradores: después abrí la notificación en la app para publicarlo.' : '';
-  if(!confirm(`Se va a publicar en ${enRedes(redes)} ${queSale}. ¿Seguimos?${enTiktok}`)) return;
-  ev.target.disabled = true;
+    : piezas > 1 ? `un carrusel de ${piezas} láminas` : 'una imagen';
+  if(!await confirmarSalida(redes, queSale)) return;
+  await publicarEn(redes);
+});
+
+/* ---------- antes y después de publicar ---------- */
+
+/* Una ventana con botones. Devuelve el `valor` del que se tocó, o null si se
+   cerró. `filas` son las redes: { red, texto, mal, enlace }. */
+function preguntarSalida({ titulo, filas, texto = null, botones }){
+  const dlg = $('#salida');
+  $('#salida_titulo').textContent = titulo;
+  $('#salida_redes').replaceChildren(...filas.map((f) => {
+    const li = document.createElement('li');
+    li.classList.toggle('mal', !!f.mal);
+    li.innerHTML = '<b></b><span></span>' + (f.enlace ? '<a target="_blank" rel="noopener">Ver</a>' : '');
+    li.querySelector('b').textContent = NOMBRE_RED[f.red] || f.red;
+    li.querySelector('span').textContent = f.texto;
+    if(f.enlace) li.querySelector('a').href = f.enlace;
+    return li;
+  }));
+  const caja = $('#salida_texto');
+  caja.replaceChildren();
+  if(texto){
+    // lo que se ve en el feed sin tocar «más», y el resto apagado
+    const resto = document.createElement('em');
+    resto.textContent = texto.slice(SE_VE);
+    caja.append(texto.slice(0, SE_VE), resto);
+  }
+  return new Promise((resolver) => {
+    const cerrar = (valor) => { dlg.close(); resolver(valor); };
+    $('#salida_pie').replaceChildren(...botones.map(([rotulo, valor, principal]) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = rotulo;
+      if(principal) b.className = 'recorte__listo';
+      b.onclick = () => cerrar(valor);
+      return b;
+    }));
+    dlg.oncancel = (e) => { e.preventDefault(); cerrar(null); };
+    dlg.showModal();
+    $('#salida_pie .recorte__listo')?.focus();
+  });
+}
+
+const confirmarSalida = (redes, queSale) => preguntarSalida({
+  titulo: '¿Publicamos?',
+  filas: redes.map((red) => ({ red, texto:
+    /* TikTok no publica directo: le llega como borrador a la app de TikTok,
+       y desde ahí se termina (el texto, la música, quién lo ve). */
+    red === 'tiktok' ? 'Un video, en borradores: lo terminás desde la app de TikTok.'
+      // el cierre va solo en Instagram cuando hay video
+      : `Sale ${red === 'facebook' ? queSale.replace(' y el cierre', '') : queSale}, ahora mismo.` })),
+  texto: armarCaption(),
+  botones: [['Volver', null], ['Publicar', true, true]],
+});
+
+/* Cómo salió en cada red, con su enlace. Lo que falló se puede volver a
+   intentar solo ahí, sin repetir lo que ya está publicado. */
+async function mostrarResultado(redes, resultados, copiado){
+  const fallaron = redes.filter((red) => !resultados[red]?.ok);
+  const filas = redes.map((red) => {
+    const r = resultados[red] || {};
+    return { red, mal: !r.ok, enlace: r.ok ? r.enlace : null,
+      texto: !r.ok ? 'No salió: ' + (r.error || 'no contestó')
+        : r.borrador ? 'En borradores: abrí la notificación en la app' + (copiado ? '. El texto ya está copiado para pegarlo' : '')
+        : 'Publicado' + (r.aviso ? '. ' + r.aviso : '') };
+  });
+  const otraVez = await preguntarSalida({
+    titulo: !fallaron.length ? 'Listo, publicado' : fallaron.length < redes.length ? 'Salió, pero no en todas' : 'No se pudo publicar',
+    filas, botones: fallaron.length
+      ? [['Cerrar', null], [`Reintentar en ${enRedes(fallaron)}`, true, true]] : [['Listo', null, true]],
+  });
+  if(otraVez) await publicarEn(fallaron);
+}
+
+/* Publica la placa abierta en `redes`. Quien llama ya preguntó. */
+async function publicarEn(redes){
+  const boton = $('#publicar');
+  let alFinal = null;   // la ventana del resultado, con el editor ya libre
+  boton.disabled = true;
   // publicar puede llevar minutos; si la pantalla se apaga, se corta todo
   const despierto = await mantenerDespierto();
   abrirTrabajo();
@@ -2171,21 +2287,163 @@ $('#publicar').addEventListener('click', async (ev) => {
     /* A un video en borrador TikTok no le acepta el texto: queda copiado
        para pegarlo en la app. Copiado acá pasa al teléfono si los dos usan
        la misma cuenta de Apple (o de Google, con Chrome). */
-    let copiado = '';
+    let copiado = false;
     if(datos.redes?.tiktok?.borrador){
-      copiado = await navigator.clipboard?.writeText(armarCaption())
-        .then(() => ' (el texto para TikTok ya está copiado)', () => '') || '';
+      copiado = await navigator.clipboard?.writeText(armarCaption()).then(() => true, () => false) || false;
     }
-    estado('Publicado en ' + enRedes(salio) + (datos.aviso ? ' — ' + datos.aviso : '') + copiado,
-      salio.length < redes.length);
-    if(datos.enlace) window.open(datos.enlace, '_blank');
-  }catch(e){ estado(e.message, true); }
-  finally{
+    estado('Publicado en ' + enRedes(salio), salio.length < redes.length);
+    alFinal = () => mostrarResultado(redes, datos.redes || { instagram: datos }, copiado);
+  }catch(e){
+    estado(e.message, true);
+    /* Queda en una ventana y no solo en el renglón de abajo, que se borra con
+       el próximo guardado: así se puede leer entero y copiar. */
+    if(e.message !== 'Cancelado'){
+      alFinal = () => preguntarSalida({ titulo: 'No se pudo publicar',
+        filas: [{ red: enRedes(redes), texto: e.message, mal: true }], botones: [['Cerrar', null, true]] });
+    }
+  }finally{
     cerrarTrabajo(); congelar(false); terminarActividad();
     despierto?.release().catch(() => {});
-    ev.target.disabled = false;
+    boton.disabled = false;
   }
+  await alFinal?.();
+}
+
+/* ------------------------------------------------------------------ */
+/* escribir con IA                                                     */
+/* ------------------------------------------------------------------ */
+
+/* La noticia se cuenta una vez y vuelven tres titulares, la descripción y
+   los hashtags. Nada se pone solo: se elige, se corrige acá mismo, y lo que
+   había antes se puede recuperar con «Deshacer». */
+let antesDeIA = null;     // { placa, campos }: lo que había antes de aplicar
+let escribiendoIA = false;
+
+const pedirIA = (cuerpo) => api('api/ia.php', {
+  method: 'POST', headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ clave: clave(), ...cuerpo }),
 });
+
+function pintarDeshacer(){
+  document.querySelectorAll('.ia-deshacer').forEach((p) => { p.hidden = antesDeIA?.placa !== placa; });
+}
+
+function ponerCampos(campos){
+  for(const [campo, valor] of Object.entries(campos)){
+    const el = $('#' + campo);
+    if(el) el.value = valor;
+    cambio(campo, valor);
+  }
+}
+
+function aplicarDeIA(campos){
+  antesDeIA = { placa, campos: Object.fromEntries(Object.keys(campos).map((k) => [k, placa[k] ?? ''])) };
+  ponerCampos(campos);
+  pintarDeshacer();
+}
+
+function decirIA(texto, mal = false){
+  $('#ia_estado').textContent = texto;
+  $('#ia_estado').style.color = mal ? 'var(--mal)' : '';
+}
+
+function mostrarRespuestaIA(hay){
+  $('#ia_resultado').hidden = !hay;
+  document.querySelectorAll('[data-ia-usar]').forEach((b) => { b.hidden = !hay; });
+  $('#ia_escribir').textContent = hay ? 'Otra versión' : 'Escribir';
+  $('#ia_escribir').classList.toggle('recorte__listo', !hay);
+}
+
+let placaDeIA = null;
+async function abrirIA(){
+  if(placaDeIA !== placa){
+    placaDeIA = placa;
+    $('#ia_datos').value = placa.ia_datos || '';
+    mostrarRespuestaIA(false);
+    decirIA('');
+  }
+  $('#ia').showModal();
+  $('#ia_datos').focus();
+  try{
+    if(!(await api('api/ia.php')).conectada){
+      decirIA('Todavía no está conectada: se hace una sola vez en el panel privado, en «Escribir con IA».', true);
+    }
+  }catch(e){ decirIA(e.message, true); }
+}
+
+async function escribirConIA(){
+  if(escribiendoIA) return;
+  const suPlaca = placa, boton = $('#ia_escribir');
+  escribiendoIA = true;
+  boton.disabled = true;
+  decirIA('Escribiendo… tarda unos segundos.');
+  try{
+    const datos = $('#ia_datos').value.trim();
+    if(datos !== (placa.ia_datos || '')) cambio('ia_datos', datos);
+    // el titular de fábrica de una placa nueva no dice nada de la noticia
+    const deFabrica = [BASE, REELS, VOZ_PLACA, URGENTE].some((f) => f.titulo === placa.titulo);
+    const r = await pedirIA({ tarea: 'escribir', datos, medio: MARCA.nombre, formato: placa.formato, video: noticiaConVideo(),
+      titulo: deFabrica ? '' : placa.titulo, noticia: placa.noticia || '', descripcion: placa.descripcion || '', etiqueta: placa.etiqueta || '' });
+    if(placa !== suPlaca) return;
+    $('#ia_leg_titulares').textContent = placa.formato === 'urgente' ? 'La noticia de la placa' : 'Titular';
+    $('#ia_titulares').innerHTML = r.titulares.map((t, i) => `<label><input type="radio" name="ia_titular" value="${esc(t)}"${i ? '' : ' checked'}>
+      <span>${esc(t).replace(/\*([^*]+)\*/g, '<mark>$1</mark>')}</span></label>`).join('');
+    $('#ia_descripcion').value = r.descripcion;
+    $('#ia_hashtags').value = r.hashtags;
+    $('#ia_revisar').hidden = !r.revisar.length;
+    $('#ia_revisar ul').innerHTML = r.revisar.map((t) => `<li>${esc(t)}</li>`).join('');
+    mostrarRespuestaIA(true);
+    decirIA('');
+    $('#ia_resultado').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }catch(e){ decirIA(e.message, true); }
+  finally{ escribiendoIA = false; boton.disabled = false; }
+}
+
+/* Corregir, acortar o aclarar la descripción que ya está escrita. */
+async function ajustarConIA(boton){
+  if(escribiendoIA) return;
+  const suPlaca = placa, texto = String(placa.descripcion || '');
+  if(!texto.trim()) return estado('Primero escribí la descripción, o tocá «Escribir con IA».', true);
+  const botones = document.querySelectorAll('[data-ia-ajustar]');
+  escribiendoIA = true;
+  botones.forEach((b) => { b.disabled = true; });
+  estado('La IA está arreglando el texto…');
+  try{
+    const r = await pedirIA({ tarea: 'ajustar', texto, pedido: boton.dataset.iaAjustar });
+    if(placa !== suPlaca) return;
+    if(placa.descripcion !== texto) return estado('Cambiaste el texto mientras tanto: quedó el tuyo.', true);
+    if(r.texto === texto.trim()) return estado('No había nada para cambiar.');
+    aplicarDeIA({ descripcion: r.texto });
+    estado('Listo. Si no te gusta, tocá «Deshacer».');
+  }catch(e){ estado(e.message, true); }
+  finally{ escribiendoIA = false; botones.forEach((b) => { b.disabled = false; }); }
+}
+
+document.addEventListener('click', (ev) => {
+  const b = ev.target.closest('[data-ia-abrir], [data-ia-ajustar], [data-ia-usar], [data-ia-deshacer]');
+  if(!b || !placa) return;
+  if(b.dataset.iaAbrir !== undefined) return abrirIA();
+  if(b.dataset.iaAjustar) return ajustarConIA(b);
+  if(b.dataset.iaDeshacer !== undefined){
+    const { campos } = antesDeIA;
+    antesDeIA = null;
+    ponerCampos(campos);
+    return pintarDeshacer();
+  }
+  const cual = b.dataset.iaUsar, campos = {};
+  // en la urgente la palabra grande no se toca: la noticia va abajo
+  const titular = $('input[name="ia_titular"]:checked')?.value;
+  if(cual !== 'texto' && titular) campos[placa.formato === 'urgente' ? 'noticia' : 'titulo'] = titular;
+  if(cual !== 'titular'){
+    campos.descripcion = $('#ia_descripcion').value.trim();
+    campos.hashtags = $('#ia_hashtags').value.trim();
+  }
+  aplicarDeIA(campos);
+  $('#ia').close();
+  estado('Listo. Revisalo antes de publicar.');
+});
+$('#ia_escribir').addEventListener('click', escribirConIA);
+$('#ia_cerrar').addEventListener('click', () => $('#ia').close());
 
 /* ------------------------------------------------------------------ */
 /* programar para más tarde                                            */
@@ -3532,7 +3790,7 @@ let ultimoQuemado = null;
 
 const firmaDelReel = () => JSON.stringify([
   fuenteDelReel(), placa.titulo, placa.etiqueta, placa.color_fondo, placa.color_filete, firma?.nombre,
-  placa.reel_x, placa.reel_y, placa.reel_zoom, comoPost(),
+  placa.reel_x, placa.reel_y, placa.reel_zoom, comoPost(), placa.titulo_escala,
 ]);
 
 /* Elige el momento de la portada. La de fábrica salía negra: muchos videos
@@ -3697,7 +3955,7 @@ const DURACION_VOZ_MAX = 900;   // ni más largos que 15 minutos
 
 /* Todo lo que cambia el video. Si nada de esto cambió desde la última vez,
    publicar usa el que ya está armado y subido, en vez de armarlo de nuevo. */
-const CAMPOS_VOZ = ['audio', 'titulo', 'etiqueta', 'color_fondo', 'color_filete', 'diseno',
+const CAMPOS_VOZ = ['audio', 'titulo', 'titulo_escala', 'etiqueta', 'color_fondo', 'color_filete', 'diseno',
   'foto_izq', 'foto_izq_x', 'foto_izq_y', 'foto_izq_ajuste',
   'foto_der', 'foto_der_x', 'foto_der_y', 'foto_der_ajuste',
   'foto_cen', 'foto_cen_x', 'foto_cen_y', 'foto_cen_ajuste', 'circulo_x', 'circulo_y'];

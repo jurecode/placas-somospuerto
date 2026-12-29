@@ -11,7 +11,7 @@
 
 import {
   LIENZO, altoDe, aRgb, metricas, anchoDe, repartir, textoSobre, dibujarFoto, medidaLogo,
-  dibujarFranja, VOZ,
+  dibujarFranja, VOZ, escalaDelTitular, seSale,
 } from './placa.js';
 
 /* Los formatos que este medio tiene dibujados con su propia gráfica. El
@@ -359,14 +359,16 @@ function dibujarFotos(ctx, datos, fotos, u, ancho, alto){
    pedido; si el titular es tan largo que pasaría de `tope`, se achica solo
    lo justo para que entre. */
 function armarTitular(ctx, datos, k, { izquierda, maxAncho, abajo, tope, px: pxBase, interlinea: rel }){
-  let px = pxBase;
+  const escala = escalaDelTitular(datos);
+  let px = pxBase * escala;
+  k *= escala;
   let interlinea, lineas, met, arriba;
-  for(let intento = 0; intento < 12; intento++){
+  for(let intento = 0; intento < 16; intento++){
     interlinea = px * rel;
     lineas = repartir(ctx, datos.titulo, TIPOS.titular, px, 0, maxAncho);
     met = metricas(ctx, TIPOS.titular, px);
     arriba = abajo - lineas.length * interlinea;
-    if(arriba >= tope) break;
+    if(arriba >= tope && !(escala > 1 && seSale(ctx, lineas, TIPOS.titular, px, 0, maxAncho))) break;
     px *= 0.92;
   }
   const medioInterlineado = (interlinea - (met.ascenso + met.descenso)) / 2;
@@ -504,6 +506,8 @@ function dibujarUrgente(ctx, datos, fotos, u, ancho, alto, marca){
   let px = U.fuente * u * k;
   const medido = Math.max(0, ...lineas.map((l) => anchoDe(ctx, l, TIPOS.titular, px, 0)));
   if(medido > disponible * (noticia ? .8 : 1)) px *= disponible * (noticia ? .8 : 1) / medido;
+  // ya sale lo más grande que entra: a mano solo se puede achicar
+  px *= Math.min(1, escalaDelTitular(datos));
   const met = metricas(ctx, TIPOS.titular, px);
   const interlinea = px * 1.02;
   const altoPalabra = lineas.length ? (lineas.length - 1) * interlinea + met.mayuscula : 0;

@@ -389,6 +389,34 @@
   </section>
 
   <section>
+    <h2>Escribir con IA</h2>
+    <p class="nota" id="ia_estado_panel">Revisando…</p>
+    <div class="campo">
+      <label for="ia_clave">Clave de la API de Claude</label>
+      <input type="password" id="ia_clave" placeholder="Empieza con sk-ant- · se guarda en la base, no se muestra nunca más" autocomplete="off">
+    </div>
+    <div class="fila">
+      <button class="principal" id="conectar_ia">Conectar</button>
+      <button id="desconectar_ia" hidden>Desconectar</button>
+    </div>
+    <p class="nota" id="ia_resultado_panel" role="status"></p>
+    <details>
+      <summary>Cómo sacar la clave, paso a paso</summary>
+      <ol class="pasos">
+        <li>Entrá a <a href="https://platform.claude.com" target="_blank" rel="noopener">platform.claude.com</a>
+          y creá una cuenta para el medio. Es aparte de la de claude.ai.</li>
+        <li>En <b>Billing</b> cargá saldo (con US$ 5 alcanza para empezar) y en <b>Limits</b>
+          poné un tope de gasto por mes.</li>
+        <li>En <b>API keys</b> tocá <b>Create key</b>, ponele el nombre del medio y copiala.</li>
+        <li>Pegala acá arriba y tocá <b>Conectar</b>. Se prueba en el momento, sin costo.</li>
+      </ol>
+      <p class="nota">Cada vez que alguien escribe con IA cuesta unos centavos de dólar. El texto
+        que se le pasa viaja a Anthropic, la empresa de Claude: no pegues datos que no
+        deban salir del medio.</p>
+    </details>
+  </section>
+
+  <section>
     <h2>Estado</h2>
     <ul id="variables">
       <li><span>Escribí la clave y tocá Revisar.</span></li>
@@ -646,7 +674,38 @@ function pintarFacebook(fb){
     : `<span class="si">✓</span> Conectada a <b>${nombre}</b>: el editor ya puede publicar ahí.`;
 }
 
+async function ia(cuerpo){
+  const r = await fetch('api/ia.php', cuerpo ? {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ clave: $('#clave').value.trim(), ...cuerpo }),
+  } : { headers: { 'x-clave': $('#clave').value.trim() } });
+  const d = await leerJson(r);
+  if(!r.ok) throw new Error(d.error || `Error ${r.status}`);
+  $('#desconectar_ia').hidden = !d.conectada;
+  $('#ia_estado_panel').innerHTML = d.conectada
+    ? '<span class="si">✓</span> Conectada: en el editor ya anda «Escribir con IA».'
+    : '<span class="no">✕</span> Sin conectar: el editor no puede escribir con IA.';
+  return d;
+}
+
+function botonIa(id, cuerpo, listo){
+  $(id).addEventListener('click', async () => {
+    const res = $('#ia_resultado_panel');
+    res.className = 'nota'; res.textContent = 'Un momento…';
+    $(id).disabled = true;
+    try{
+      await ia(cuerpo());
+      $('#ia_clave').value = '';
+      res.className = 'nota bien'; res.textContent = listo;
+    }catch(e){ res.className = 'nota error'; res.textContent = e.message; }
+    finally{ $(id).disabled = false; }
+  });
+}
+botonIa('#conectar_ia', () => ({ tarea: 'conectar', clave_ia: $('#ia_clave').value }), 'Listo, la clave funciona.');
+botonIa('#desconectar_ia', () => ({ tarea: 'desconectar' }), 'Desconectada.');
+
 async function revisarRedes(){
+  ia().catch((e) => { $('#ia_estado_panel').textContent = e.message; });
   try{
     const r = await fetch('api/redes.php?revisar=1', { headers: { 'x-clave': $('#clave').value.trim() } });
     if(r.ok){

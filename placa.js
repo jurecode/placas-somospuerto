@@ -172,6 +172,15 @@ export function enPalabras(parrafo){
   return palabras;
 }
 
+/* Cuánto se agrandó o achicó el titular a mano: 1 es el tamaño del diseño. */
+export const escalaDelTitular = (datos) =>
+  Math.min(1.6, Math.max(0.5, Number(datos.titulo_escala) || 1));
+
+/* Agrandado, una palabra larga puede no entrar sola en el ancho: ahí no hay
+   dónde cortar, y se saldría de la placa. */
+export const seSale = (ctx, lineas, tipo, px, inter, maxAncho) =>
+  lineas.some((l) => anchoDe(ctx, l.map((p) => p.t).join(' '), tipo, px, inter) > maxAncho);
+
 /* Corta cada línea del titular por ancho, como hacía el navegador.
    Mide el texto pelado, sin contar lo que ensanchan los recuadros del
    resaltado. Probé descontarlos y no conviene: el desborde real son 3 px y
@@ -536,15 +545,16 @@ function textoNoticia(ctx, datos, u, altoLienzo, tope = MEDIDAS.titular.arriba, 
   /* Se prueba con el cuerpo del arte y, si el bloque se saldría por arriba,
      se baja de a poco hasta que entre. Sin esto un titular muy largo se corta
      contra el borde y no hay forma de darse cuenta hasta verlo publicado. */
-  let px = MEDIDAS.titular.fuente * u;
+  const escala = escalaDelTitular(datos);
+  let px = MEDIDAS.titular.fuente * u * escala;
   let interlinea, inter, lineas, met, arribaTexto;
-  for(let intento = 0; intento < 12; intento++){
+  for(let intento = 0; intento < 16; intento++){
     interlinea = px * PROPORCION_INTERLINEA;
     inter = 0.008 * px;
     lineas = repartir(ctx, datos.titulo, TIPOS.titular, px, inter, maxAncho);
     met = metricas(ctx, TIPOS.titular, px);
     arribaTexto = abajoCaja - lineas.length * interlinea;
-    if(arribaTexto >= topePx) break;
+    if(arribaTexto >= topePx && !(escala > 1 && seSale(ctx, lineas, TIPOS.titular, px, inter, maxAncho))) break;
     px *= 0.92;
   }
   const medioInterlineado = (interlinea - (met.ascenso + met.descenso)) / 2;
@@ -560,8 +570,8 @@ function textoNoticia(ctx, datos, u, altoLienzo, tope = MEDIDAS.titular.arriba, 
   };
   const caja = {
     mayuscula: met.mayuscula,
-    padX: 26 * u, padY: 16 * u,
-    aire: 30 * u,               // separación entre el recuadro y lo de al lado
+    padX: 26 * u * escala, padY: 16 * u * escala,
+    aire: 30 * u * escala,               // separación entre el recuadro y lo de al lado
     interExtra: 0.022 * px,     // las destacadas van con las letras más sueltas
   };
   lineas.forEach((linea, i) => {
@@ -653,6 +663,8 @@ function dibujarUrgente(ctx, datos, fotos, u, ancho, alto){
     (l) => anchoDe(ctx, l, TIPOS.urgenteTexto, tam, -0.1 * tam)));
   const medido = anchoCon(px);
   if(medido > disponible) px = px * disponible / medido;
+  // ya sale lo más grande que entra: a mano solo se puede achicar
+  px *= Math.min(1, escalaDelTitular(datos));
   const met = metricas(ctx, TIPOS.urgenteTexto, px);
   const interlinea = px * .95;
   const separacion = U.separacion * u * k;
@@ -848,12 +860,21 @@ export function dibujarReel(ctx, datos, medio, logo, ancho, alto, avance = 1, so
   // reels Instagram pone su barra encima de la parte de arriba del video
   if(firma) dibujarFirma(ctx, firma, ancho / LIENZO, R.margen * u, 150 * u, datos.color_filete);
 
-  const px = R.titular * u;
-  const interlinea = px * R.interlinea;
-  const inter = 0.008 * px;
+  const escala = escalaDelTitular(datos);
+  let px = R.titular * u * escala;
   const izquierda = (R.margen + R.filete + R.sangria) * u;
   const maxAncho = ancho - izquierda - R.margen * u;
-  const lineas = repartir(ctx, datos.titulo, TIPOS.titular, px, inter, maxAncho);
+  /* Agrandado a mano puede no entrar: se baja hasta que entre a lo ancho y no
+     pase de la mitad del video. En su tamaño de siempre no se toca. */
+  let interlinea, inter, lineas;
+  for(;;){
+    interlinea = px * R.interlinea;
+    inter = 0.008 * px;
+    lineas = repartir(ctx, datos.titulo, TIPOS.titular, px, inter, maxAncho);
+    if(px <= R.titular * u || (lineas.length * interlinea <= alto * .45
+      && !seSale(ctx, lineas, TIPOS.titular, px, inter, maxAncho))) break;
+    px = Math.max(R.titular * u, px * .96);
+  }
   const met = metricas(ctx, TIPOS.titular, px);
 
   // el logo abajo, y encima el titular
@@ -878,7 +899,7 @@ export function dibujarReel(ctx, datos, medio, logo, ancho, alto, avance = 1, so
   };
   const caja = {
     mayuscula: met.mayuscula,
-    padX: 16 * u, padY: 11 * u, aire: 20 * u, interExtra: 0.022 * px,
+    padX: 16 * u * escala, padY: 11 * u * escala, aire: 20 * u * escala, interExtra: 0.022 * px,
   };
 
   ctx.save();
