@@ -2365,7 +2365,9 @@ async function abrirIA(){
   $('#ia').showModal();
   $('#ia_datos').focus();
   try{
-    if(!(await api('api/ia.php')).conectada){
+    const d = await api('api/ia.php');
+    $('#ia_aviso').hidden = d.proveedor !== 'gemini';
+    if(!d.conectada){
       decirIA('Todavía no está conectada: se hace una sola vez en el panel privado, en «Escribir con IA».', true);
     }
   }catch(e){ decirIA(e.message, true); }

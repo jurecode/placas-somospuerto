@@ -2,23 +2,28 @@
 /* Escribir con IA: titulares, descripción y hashtags a partir de los datos
  * de la noticia, y arreglos rápidos de un texto ya escrito.
  *
- * GET                            si está conectada
+ * GET                                si está conectada, y con cuál
  * POST {tarea:'escribir', datos, ...}   tres titulares, la descripción, los
  *                                       hashtags y lo que conviene revisar
  * POST {tarea:'ajustar', texto, pedido} el mismo texto corregido, más corto…
- * POST {tarea:'conectar', clave_ia}     solo quien administra
- * POST {tarea:'desconectar'}            solo quien administra
+ * POST {tarea:'conectar', proveedor, clave_ia}   solo quien administra; sin
+ *                                       clave usa la que ya está guardada
+ * POST {tarea:'desconectar', proveedor} solo quien administra
  *
- * Usa la API de Claude (Anthropic) con la clave del medio, que se carga en el
- * panel privado y no se devuelve nunca, igual que el token de Instagram. Se
- * llama directo por HTTP, como a las otras redes: la librería oficial son
- * miles de archivos y el sitio se actualiza copiándolos uno por uno. */
+ * Sirve con Claude (Anthropic) o con Gemini (Google), la que el medio elija:
+ * las reglas de escritura son las mismas. Cada clave se carga en el panel
+ * privado y no se devuelve nunca, igual que el token de Instagram. Se llama
+ * directo por HTTP, como a las otras redes: las librerías oficiales son miles
+ * de archivos y el sitio se actualiza copiándolos uno por uno. */
 
 declare(strict_types=1);
 require_once __DIR__ . '/lib.php';
 cargar_config();
 
-const MODELO_IA = 'claude-opus-5-6';
+const PROVEEDORES = [
+    'claude' => ['nombre' => 'Claude', 'modelo' => 'claude-opus-5-6',  'ajuste' => 'ia_clave'],
+    'gemini' => ['nombre' => 'Gemini', 'modelo' => 'gemini-3.8-flash', 'ajuste' => 'ia_clave_gemini'],
+];
 const POR_HORA  = 60;      // un tope por las dudas: cada pedido cuesta plata
 const LARGO_MAX = 12000;   // letras que se mandan de una vez
 
@@ -30,13 +35,20 @@ $quien  = exigir_clave($cuerpo);
    está escrito para quien usa el editor. */
 final class ErrorIA extends RuntimeException {}
 
-function pedir_ia(string $camino, string $clave, ?array $datos = null): array {
+/* La que está en uso, o '' si no hay ninguna. */
+function proveedor(): string {
+    $p = ajuste('ia_proveedor', 'claude');
+    return isset(PROVEEDORES[$p]) && ajuste(PROVEEDORES[$p]['ajuste']) !== '' ? $p : '';
+}
+
+/* Un pedido a la API de la IA. Devuelve [código, respuesta]. */
+function pedir_ia(string $url, array $cabeceras, ?array $datos = null): array {
     // la dirección se puede cambiar solo desde config.php, para probar sin gastar
-    $ch = curl_init((defined('IA_URL') ? IA_URL : 'https://api.anthropic.com') . $camino);
+    if (defined('IA_URL')) $url = preg_replace('#^https://[^/]+#', IA_URL, $url);
+    $ch = curl_init($url);
     curl_setopt_array($ch, [
         CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 90, CURLOPT_CONNECTTIMEOUT => 10,
-        CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'x-api-key: ' . $clave,
-            'anthropic-version: 2026-10-21', 'anthropic-beta: server-side-fallback-2026-07-01'],
+        CURLOPT_HTTPHEADER => ['Content-Type: application/json', ...$cabeceras],
     ]);
     if ($datos !== null) {
         curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($datos, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
@@ -46,50 +58,115 @@ function pedir_ia(string $camino, string $clave, ?array $datos = null): array {
         error_log('IA: ' . curl_error($ch));
         throw new ErrorIA('La IA no contestó a tiempo. Probá de nuevo.');
     }
-    $codigo = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
     $d = json_decode((string) $r, true);
-    if ($codigo === 200 && is_array($d)) return $d;
+    // Gemini manda algunos errores dentro de una lista de un elemento
+    if (is_array($d) && isset($d[0]['error'])) $d = $d[0];
+    $codigo = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    if ($codigo === 200 && !is_array($d)) $codigo = 502;
+    if ($codigo !== 200) error_log("IA: error $codigo " . ($d['error']['message'] ?? ''));
+    return [$codigo, is_array($d) ? $d : []];
+}
 
+/* ---------- Claude ---------- */
+
+function pedir_claude(string $camino, string $clave, ?array $datos = null): array {
+    [$codigo, $d] = pedir_ia('https://api.anthropic.com' . $camino,
+        ['x-api-key: ' . $clave, 'anthropic-version: 2026-10-21', 'anthropic-beta: server-side-fallback-2026-07-01'], $datos);
+    if ($codigo === 200) return $d;
     $detalle = (string) ($d['error']['message'] ?? '');
-    error_log("IA: error $codigo $detalle");
     throw new ErrorIA(match (true) {
-        $codigo === 401 => 'La clave de la IA no es válida: revisala en el panel privado.',
+        $codigo === 401 => 'La clave de Claude no es válida: revisala en el panel privado.',
         $codigo === 402, stripos($detalle, 'credit balance') !== false
-                        => 'La cuenta de la IA se quedó sin saldo: hay que cargarle crédito en la consola de Claude.',
-        $codigo === 403, $codigo === 404 => 'Esa clave no tiene permiso para usar este modelo de IA.',
-        $codigo === 429 => 'La IA llegó a su límite de uso. Esperá un rato, o revisá el tope de gasto en la consola de Claude.',
-        $codigo >= 500  => 'La IA está saturada en este momento. Probá de nuevo en un minuto.',
-        default         => 'La IA no aceptó el pedido' . ($detalle !== '' ? ': ' . $detalle : " (error $codigo)"),
+                        => 'La cuenta de Claude se quedó sin saldo: hay que cargarle crédito en platform.claude.com.',
+        $codigo === 403, $codigo === 404 => 'Esa clave de Claude no tiene permiso para usar este modelo.',
+        $codigo === 429 => 'Claude llegó a su límite de uso. Esperá un rato, o revisá el tope de gasto en platform.claude.com.',
+        $codigo >= 500  => 'Claude está saturado en este momento. Probá de nuevo en un minuto.',
+        default         => 'Claude no aceptó el pedido' . ($detalle !== '' ? ': ' . $detalle : " (error $codigo)"),
     }, $codigo);
 }
 
-/* Una pregunta con respuesta en JSON, con la forma de `$forma`. */
-function preguntar(string $sistema, string $pregunta, array $forma): array {
-    $clave = ajuste('ia_clave');
-    if ($clave === '') throw new ErrorIA('Falta conectar la IA en el panel privado', 409);
-    contar_uso();
-    $pedido = [
-        'model' => MODELO_IA, 'max_tokens' => 8000, 'system' => $sistema,
+function texto_de_claude(string $clave, string $sistema, string $pregunta, array $forma): string {
+    $r = pedir_claude('/v1/messages', $clave, [
+        'model' => PROVEEDORES['claude']['modelo'], 'max_tokens' => 8000, 'system' => $sistema,
         // si el modelo no puede responder algo, prueba solo con el que recomienda Anthropic
         'fallbacks' => 'default',
         'output_config' => ['effort' => 'low', 'format' => ['type' => 'json_schema', 'schema' => $forma]],
         'messages' => [['role' => 'user', 'content' => $pregunta]],
-    ];
+    ]);
+    $fin = (string) ($r['stop_reason'] ?? '');
+    if ($fin === 'refusal') throw new ErrorIA(NO_QUISO);
+    if ($fin === 'max_tokens') throw new ErrorIA(MUY_LARGO);
+    if ($fin !== 'end_turn') return '';
+    // la respuesta trae también bloques de razonamiento: interesa solo el texto
+    $texto = '';
+    foreach ($r['content'] ?? [] as $b) if (($b['type'] ?? '') === 'text') $texto .= $b['text'];
+    return $texto;
+}
+
+/* ---------- Gemini ---------- */
+
+function pedir_gemini(string $camino, string $clave, ?array $datos = null): array {
+    [$codigo, $d] = pedir_ia('https://generativelanguage.googleapis.com/v1beta' . $camino,
+        ['x-goog-api-key: ' . $clave, 'Api-Revision: 2026-05-20'], $datos);
+    if ($codigo === 200) return $d;
+    /* El error viene de dos formas según dónde falle: con un código en
+       palabras («quota_exceeded») o al estilo de Google, con el número en
+       «code» y la palabra en «status» o en los detalles. */
+    $e = $d['error'] ?? [];
+    $claves = strtolower(implode(' ', array_filter([(string) ($e['code'] ?? ''), (string) ($e['status'] ?? ''),
+        ...array_column(is_array($e['details'] ?? null) ? $e['details'] : [], 'reason')])));
+    $dice = static fn(string ...$p) => (bool) array_filter($p, static fn($x) => str_contains($claves, $x));
+    $detalle = (string) ($e['message'] ?? '');
+    throw new ErrorIA(match (true) {
+        $codigo === 401, $dice('api_key_invalid', 'authentication')
+            => 'La clave de Gemini no es válida: revisala en el panel privado. Si la creaste recién, esperá un minuto y probá de nuevo.',
+        $dice('safety', 'prohibited_content', 'blocklist', 'jailbreak') => NO_QUISO,
+        $codigo === 402 => 'La cuenta de Gemini se quedó sin saldo: revisala en aistudio.google.com.',
+        $codigo === 403, $codigo === 404 => 'Esa clave de Gemini no tiene permiso para usar este modelo.',
+        $codigo === 429 => 'Se terminó por ahora el uso de Gemini. Probá en unos minutos; si es el tope gratis del día, se renueva de madrugada.',
+        $codigo >= 500  => 'Gemini está saturado en este momento. Probá de nuevo en un minuto.',
+        default         => 'Gemini no aceptó el pedido' . ($detalle !== '' ? ': ' . $detalle : " (error $codigo)"),
+    }, $codigo);
+}
+
+function texto_de_gemini(string $clave, string $sistema, string $pregunta, array $forma): string {
+    $r = pedir_gemini('/interactions', $clave, [
+        'model' => PROVEEDORES['gemini']['modelo'], 'system_instruction' => $sistema, 'input' => $pregunta,
+        // que no quede guardada la conversación: no se vuelve a usar
+        'store' => false,
+        'generation_config' => ['thinking_level' => 'low', 'max_output_tokens' => 8000],
+        'response_format' => ['type' => 'text', 'mime_type' => 'application/json', 'schema' => $forma],
+    ]);
+    if (($r['status'] ?? '') === 'incomplete') throw new ErrorIA(MUY_LARGO);
+    $texto = '';
+    foreach ($r['steps'] ?? [] as $paso) {
+        if (($paso['type'] ?? '') !== 'model_output') continue;
+        foreach ($paso['content'] ?? [] as $c) if (($c['type'] ?? '') === 'text') $texto .= $c['text'];
+    }
+    return $texto;
+}
+
+/* ------------------------------ */
+
+const NO_QUISO  = 'La IA prefirió no escribir sobre esto. Escribilo a mano o cambiá los datos.';
+const MUY_LARGO = 'El texto salió demasiado largo. Probá con menos datos.';
+
+/* Una pregunta con respuesta en JSON, con la forma de `$forma`. */
+function preguntar(string $sistema, string $pregunta, array $forma): array {
+    $p = proveedor();
+    if ($p === '') throw new ErrorIA('Falta conectar la IA en el panel privado', 409);
+    contar_uso();
+    $clave = ajuste(PROVEEDORES[$p]['ajuste']);
     for ($intento = 1; ; $intento++) {
         try {
-            $r = pedir_ia('/v1/messages', $clave, $pedido);
+            $texto = $p === 'gemini' ? texto_de_gemini($clave, $sistema, $pregunta, $forma)
+                                     : texto_de_claude($clave, $sistema, $pregunta, $forma);
         } catch (ErrorIA $e) {
             if ($intento === 1 && $e->getCode() >= 500) { sleep(2); continue; }
             throw $e;
         }
-        $fin = (string) ($r['stop_reason'] ?? '');
-        if ($fin === 'refusal') throw new ErrorIA('La IA prefirió no escribir sobre esto. Escribilo a mano o cambiá los datos.');
-        if ($fin === 'max_tokens') throw new ErrorIA('El texto salió demasiado largo. Probá con menos datos.');
-        // la respuesta trae también bloques de razonamiento: interesa solo el texto
-        $texto = '';
-        foreach ($r['content'] ?? [] as $b) if (($b['type'] ?? '') === 'text') $texto .= $b['text'];
         $d = json_decode($texto, true);
-        if ($fin === 'end_turn' && is_array($d) && !array_diff($forma['required'], array_keys($d))) return $d;
+        if (is_array($d) && !array_diff($forma['required'], array_keys($d))) return $d;
         if ($intento >= 2) throw new ErrorIA('La IA contestó algo que no se entiende. Probá de nuevo.');
     }
 }
@@ -176,8 +253,14 @@ function ajustar(array $c): array {
     return ['texto' => trim($r['texto'])];
 }
 
+function como_esta(): array {
+    return ['conectada' => proveedor() !== '', 'proveedor' => proveedor(),
+            // cuáles tienen clave cargada, para el panel; las claves no salen nunca
+            'cargadas' => array_map(static fn($p) => ajuste($p['ajuste']) !== '', PROVEEDORES)];
+}
+
 try {
-    if ($metodo === 'GET') responder(['conectada' => ajuste('ia_clave') !== '']);
+    if ($metodo === 'GET') responder(como_esta());
     if ($metodo !== 'POST') responder(['error' => 'Método no soportado'], 405);
     set_time_limit(210);
     $tarea = (string) ($cuerpo['tarea'] ?? '');
@@ -186,16 +269,27 @@ try {
         if (!$quien['sitio'] && $quien['rol'] !== 'admin') {
             responder(['error' => 'Conectar la IA es solo para quien administra el equipo'], 403);
         }
-        $clave = '';
-        if ($tarea === 'conectar') {
-            $clave = preg_replace('/\s+/', '', (string) ($cuerpo['clave_ia'] ?? ''));
-            if (!str_starts_with($clave, 'sk-ant-')) {
-                responder(['error' => 'Esa no parece una clave de Claude: empieza con sk-ant-'], 400);
-            }
-            pedir_ia('/v1/models/' . MODELO_IA, $clave);   // la prueba; no cuesta nada
+        $p = (string) ($cuerpo['proveedor'] ?? 'claude');
+        if (!isset(PROVEEDORES[$p])) responder(['error' => 'No se conoce esa IA'], 400);
+        ['nombre' => $nombre, 'modelo' => $modelo, 'ajuste' => $donde] = PROVEEDORES[$p];
+        if ($tarea === 'desconectar') {
+            guardar_ajuste($donde, '');
+            // si la otra está cargada, se sigue con esa
+            foreach (PROVEEDORES as $otra => $o) if (ajuste($o['ajuste']) !== '') guardar_ajuste('ia_proveedor', $otra);
+            responder(['ok' => true] + como_esta());
         }
-        guardar_ajuste('ia_clave', $clave);
-        responder(['ok' => true, 'conectada' => $clave !== '']);
+        $clave = preg_replace('/\s+/', '', (string) ($cuerpo['clave_ia'] ?? '')) ?: ajuste($donde);
+        if ($clave === '') responder(['error' => "Pegá la clave de $nombre"], 400);
+        if (($p === 'claude') !== str_starts_with($clave, 'sk-ant-')) {
+            responder(['error' => $p === 'claude' ? 'Esa no parece una clave de Claude: empieza con sk-ant-'
+                                                  : 'Esa clave es de Claude: elegí Claude, o pegá la de Gemini'], 400);
+        }
+        // la prueba: preguntar por el modelo no gasta nada
+        if ($p === 'gemini') pedir_gemini('/models/' . $modelo, $clave);
+        else pedir_claude('/v1/models/' . $modelo, $clave);
+        guardar_ajuste($donde, $clave);
+        guardar_ajuste('ia_proveedor', $p);
+        responder(['ok' => true] + como_esta());
     }
     if ($tarea === 'escribir') responder(escribir($cuerpo));
     if ($tarea === 'ajustar')  responder(ajustar($cuerpo));

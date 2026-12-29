@@ -392,17 +392,43 @@
     <h2>Escribir con IA</h2>
     <p class="nota" id="ia_estado_panel">Revisando…</p>
     <div class="campo">
-      <label for="ia_clave">Clave de la API de Claude</label>
-      <input type="password" id="ia_clave" placeholder="Empieza con sk-ant- · se guarda en la base, no se muestra nunca más" autocomplete="off">
+      <label for="ia_cual">Qué IA usar</label>
+      <select id="ia_cual">
+        <option value="gemini">Gemini, de Google · se puede usar gratis</option>
+        <option value="claude">Claude, de Anthropic · pagada</option>
+      </select>
+    </div>
+    <div class="campo">
+      <label for="ia_clave">Clave de la API</label>
+      <input type="password" id="ia_clave" autocomplete="off">
     </div>
     <div class="fila">
       <button class="principal" id="conectar_ia">Conectar</button>
-      <button id="desconectar_ia" hidden>Desconectar</button>
+      <button id="desconectar_ia" hidden>Quitar esta clave</button>
     </div>
     <p class="nota" id="ia_resultado_panel" role="status"></p>
-    <details>
-      <summary>Cómo sacar la clave, paso a paso</summary>
-      <ol class="pasos">
+    <details data-ia-pasos="gemini" open>
+      <summary>Cómo sacar la clave de Gemini, paso a paso</summary>
+      <ol>
+        <li>Entrá a <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>
+          con una cuenta de Google del medio, no una personal. No hace falta tarjeta.</li>
+        <li>Si es la primera vez, aceptá las condiciones.</li>
+        <li>Tocá <b>Create API key</b>. Si te pide un proyecto, dejá el que propone o creá uno
+          con el nombre del medio.</li>
+        <li>Copiá la clave, pegala acá arriba y tocá <b>Conectar</b>. Si dice que no es válida y
+          la acabás de crear, esperá un minuto y probá de nuevo.</li>
+        <li>Abrí el editor, tocá <b>Escribir con IA</b> y probala con una noticia ya publicada.</li>
+      </ol>
+      <p class="nota"><b>Qué no pegar con el plan gratis:</b> Google usa esos textos para mejorar
+        sus productos y los puede leer una persona. Sirve para comunicados y cosas que ya son
+        públicas. No pongas datos personales, nombres de víctimas, denuncias ni nada reservado.</p>
+      <p class="nota">El plan gratis tiene un tope por día, que se ve en AI Studio. Si se queda
+        corto, o para que Google no use los textos, activá la facturación del proyecto ahí mismo:
+        la clave sigue siendo la misma.</p>
+    </details>
+    <details data-ia-pasos="claude" open hidden>
+      <summary>Cómo sacar la clave de Claude, paso a paso</summary>
+      <ol>
         <li>Entrá a <a href="https://platform.claude.com" target="_blank" rel="noopener">platform.claude.com</a>
           y creá una cuenta para el medio. Es aparte de la de claude.ai.</li>
         <li>En <b>Billing</b> cargá saldo (con US$ 5 alcanza para empezar) y en <b>Limits</b>
@@ -411,8 +437,7 @@
         <li>Pegala acá arriba y tocá <b>Conectar</b>. Se prueba en el momento, sin costo.</li>
       </ol>
       <p class="nota">Cada vez que alguien escribe con IA cuesta unos centavos de dólar. El texto
-        que se le pasa viaja a Anthropic, la empresa de Claude: no pegues datos que no
-        deban salir del medio.</p>
+        viaja a Anthropic, que lo guarda 30 días: no pegues datos que no deban salir del medio.</p>
     </details>
   </section>
 
@@ -674,6 +699,24 @@ function pintarFacebook(fb){
     : `<span class="si">✓</span> Conectada a <b>${nombre}</b>: el editor ya puede publicar ahí.`;
 }
 
+let iaCargadas = {};
+
+/* Lo que se ve según la IA elegida: sus pasos, y si ya tiene la clave
+   cargada alcanza con tocar el botón para volver a usarla. */
+function pintarIaElegida(){
+  const cual = $('#ia_cual').value, cargada = !!iaCargadas[cual];
+  document.querySelectorAll('[data-ia-pasos]').forEach((d) => { d.hidden = d.dataset.iaPasos !== cual; });
+  $('#ia_clave').placeholder = cargada ? 'Ya está guardada. Pegá otra solo si querés cambiarla'
+    : 'Se guarda en la base, no se muestra nunca más';
+  $('#conectar_ia').textContent = cargada ? 'Usar esta' : 'Conectar';
+  $('#desconectar_ia').hidden = !cargada;
+}
+$('#ia_cual').addEventListener('change', () => {
+  $('#ia_clave').value = '';
+  $('#ia_resultado_panel').textContent = '';
+  pintarIaElegida();
+});
+
 async function ia(cuerpo){
   const r = await fetch('api/ia.php', cuerpo ? {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -681,10 +724,13 @@ async function ia(cuerpo){
   } : { headers: { 'x-clave': $('#clave').value.trim() } });
   const d = await leerJson(r);
   if(!r.ok) throw new Error(d.error || `Error ${r.status}`);
-  $('#desconectar_ia').hidden = !d.conectada;
+  // al abrir se muestra la que está en uso; sin ninguna, la que se puede usar gratis
+  if(!cuerpo) $('#ia_cual').value = d.proveedor || 'gemini';
+  iaCargadas = d.cargadas;
   $('#ia_estado_panel').innerHTML = d.conectada
-    ? '<span class="si">✓</span> Conectada: en el editor ya anda «Escribir con IA».'
+    ? `<span class="si">✓</span> El editor escribe con <b>${d.proveedor === 'gemini' ? 'Gemini' : 'Claude'}</b>.`
     : '<span class="no">✕</span> Sin conectar: el editor no puede escribir con IA.';
+  pintarIaElegida();
   return d;
 }
 
@@ -701,8 +747,8 @@ function botonIa(id, cuerpo, listo){
     finally{ $(id).disabled = false; }
   });
 }
-botonIa('#conectar_ia', () => ({ tarea: 'conectar', clave_ia: $('#ia_clave').value }), 'Listo, la clave funciona.');
-botonIa('#desconectar_ia', () => ({ tarea: 'desconectar' }), 'Desconectada.');
+botonIa('#conectar_ia', () => ({ tarea: 'conectar', proveedor: $('#ia_cual').value, clave_ia: $('#ia_clave').value }), 'Listo, la clave funciona y el editor ya la usa.');
+botonIa('#desconectar_ia', () => ({ tarea: 'desconectar', proveedor: $('#ia_cual').value }), 'Listo, se quitó la clave.');
 
 async function revisarRedes(){
   ia().catch((e) => { $('#ia_estado_panel').textContent = e.message; });
